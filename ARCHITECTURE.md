@@ -7,27 +7,29 @@
 
 映画・ドラマのタイトルを検索すると、日本国内の主要サブスク（Netflix, Amazon Prime Video, Disney+, Huluなど）のうち、どこで定額配信されているかを一覧表示するアプリ。データは [TMDb API](https://www.themoviedb.org/documentation/api) の `watch/providers`（JustWatch提供）から取得する。
 
-## 全体構成（MVP時点）
+## 全体構成
 
 ```
-ブラウザ (Vite dev server, localhost:5173)
-        │  fetch /api/search?query=...
-        ▼
-   ALB (public subnet, :80)
-        │
-        ▼
-  ECS Fargate タスク (FastAPI, :8000, public subnet)
-        │                              │
-        │ cache-aside                  │ Secrets Manager から
-        ▼                              │ TMDB_ACCESS_TOKEN を実行時注入
-  DynamoDB (aws-streamfinder-cache)     │
-        │                              ▼
-        └────── miss時 ──────→  TMDb API (外部)
+ブラウザ
+   │  https://<distribution>.cloudfront.net/
+   ▼
+CloudFront ──── /api/* 以外 ──→ S3 (静的ファイル: index.html, JS, CSS)
+   │
+   └──── /api/* ──→ ALB (public subnet, :80, HTTPのまま)
+                        │
+                        ▼
+                ECS Fargate タスク (FastAPI, :8000, public subnet)
+                        │                              │
+                        │ cache-aside                  │ Secrets Manager から
+                        ▼                              │ TMDB_ACCESS_TOKEN を実行時注入
+                DynamoDB (aws-streamfinder-cache)       │
+                        │                              ▼
+                        └────── miss時 ──────→  TMDb API (外部)
 ```
 
-フロントエンドはまだAWS上にホスティングしていない（Phase 2でS3+CloudFront予定）。今はローカルのVite dev serverからデプロイ済みALBを直接叩いて動作確認する。
+フロントエンドはS3+CloudFrontでホスティング済み。フロントの`fetch`は相対パス（`/api/...`）で呼び出し、CloudFrontが`/api/*`だけをALBにプロキシする構成にしている。これによりALB自体はHTTPのままでも、ユーザーから見えるのはCloudFrontのHTTPSだけになり、ブラウザのmixed content制限を回避できる（aws-memoと同じ手法）。
 
-## サービス選定理由（MVP）
+## サービス選定理由
 
 | サービス | 用途 | 採用理由 | 検討した代替案とトレードオフ |
 |---|---|---|---|
@@ -38,6 +40,7 @@
 | **Secrets Manager** | TMDbアクセストークンの保管・ECSタスクへの注入 | トークンをコード/環境変数に平文で書かない。ECSタスク定義の`Secrets`フィールドから実行時に注入すればイメージやログにトークンが残らない。IAMでタスクロールからの読み取りのみに制限できる | プレーンな環境変数（CloudFormationパラメータで渡す）: 過去に作った aws-memo ではDBパスワードをこの方式にしており、CloudFormationのイベント履歴やコンソールに平文で残る妥協点だった。今回はその反省を活かしてSecrets Manager経由にした |
 | **VPC（パブリックサブネットのみ）** | ネットワーク分離 | ECSタスクとALBを配置する最小限のネットワーク。NAT Gatewayを使うプライベートサブネット構成が本来推奨だが、NAT Gatewayは時間課金が発生し続けるため学習用途ではコストを避けてパブリックサブネットに直接配置した（aws-memoと同じ妥協） | プライベートサブネット+NAT Gateway: 本番ではこちらが正しいが、月数千円のコストが常時発生する。Phase 2以降で必要になったタイミングで移行を検討 |
 | **CloudWatch Logs** | ECSタスクの標準出力ログ収集 | `awslogs`ログドライバーを指定するだけでECS標準統合。障害調査・デバッグの第一歩として必須 | 特になし（デファクト） |
+| **S3 + CloudFront** | フロントエンドの静的ホスティング、HTTPS終端、`/api/*`のALBへのプロキシ | S3は静的ファイル配信のデファクト。CloudFrontを挟むことでHTTPS化と、`/api/*`パスだけALBにルーティングするパスベース振り分けが1つのディストリビューションで完結する（ALB自体はHTTPのまま変更不要） | ALBに直接ACM証明書を付けてHTTPS化: 独自ドメインが前提になり手間が増える。CloudFrontのデフォルトドメイン（`*.cloudfront.net`）ならACM証明書なしで無料でHTTPS化できる |
 
 ## Phase 2以降で追加予定のサービス（ロードマップ）
 
@@ -49,7 +52,6 @@ MVPはあえて機能を絞っているため、追加予定のサービスと�
 | **SQS + EventBridge** | 「お気に入り作品が新しく配信開始されたら通知」機能のための定期チェック | EventBridgeで定期実行トリガーを作り、対象をSQSキューに積んでワーカーコンテナが非同期に処理する構成にすることで、APIコンテナと処理を分離し、本番的な非同期アーキテクチャ（キューイング、リトライ、DLQ）を経験する |
 | **SES / SNS** | 新着配信の通知メール/プッシュ | ユーザーへの能動的な通知手段。SESはメール、SNSはトピック経由でのファンアウトを学べる |
 | **ElastiCache(Redis)** | TMDb APIキャッシュの高速化検討 | DynamoDBキャッシュがレイテンシ/コスト面でボトルネックになった場合の比較検討用。導入するかは実測してから判断する |
-| **S3 + CloudFront** | フロントエンドの本番ホスティング、HTTPS化 | 現状はローカルのVite dev serverでしか使えないため、常時使えるようにするには静的ホスティングが必要。CloudFrontでHTTPS終端も行う |
 | **GitHub Actions (CI/CD)** | push時の自動テスト・自動デプロイ | 手動デプロイの運用コストと事故リスクを減らす。aws-memoと同じくbackend/frontendでパスフィルタしたワークフローを想定 |
 
 ### 差別化機能アイデア（JustWatchとの比較検討）
@@ -69,7 +71,7 @@ aws-memoのREADME「改善点」に倣い、複雑さを避けるために意図
 
 | 項目 | 現状 | 推奨対応 |
 |---|---|---|
-| ALBがHTTPのみ | ポート80のみ、HTTPSなし | ACMで証明書を発行し、Phase 2のCloudFront経由でHTTPS化 |
+| ALB自体はHTTPのみ | ポート80のみ、HTTPSなし（CloudFrontがユーザー向けにはHTTPS終端しているため実害は小さいが、CloudFront⇔ALB間は平文） | ALBにもACM証明書を付けてCloudFront⇔ALB間もHTTPS化（Origin Protocol PolicyをHTTPS-onlyに） |
 | CORS設定 | バックエンドで`allow_origins=["*"]` | フロントエンドの本番ドメインのみに絞る |
 | WAF | 未設定 | ALBにAWS WAFを適用してボット・スクレイピング対策 |
 

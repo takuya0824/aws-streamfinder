@@ -4,6 +4,10 @@
 
 各AWSサービスをなぜ選んだかは [ARCHITECTURE.md](./ARCHITECTURE.md) を参照。
 
+## デモ
+
+https://d2rizx2icu42iu.cloudfront.net
+
 ## 前提条件
 
 [TMDb](https://www.themoviedb.org/) のアカウントを作成し、APIリードアクセストークンを取得する（無料）。
@@ -37,7 +41,8 @@ aws-streamfinder/
 │   ├── ecr.yml              # ECR リポジトリ
 │   ├── dynamodb.yml         # DynamoDB キャッシュテーブル
 │   ├── secrets.yml          # Secrets Manager (TMDbアクセストークン)
-│   └── ecs.yml               # ECS Fargate・ALB
+│   ├── ecs.yml              # ECS Fargate・ALB
+│   └── s3.yml                # S3 + CloudFront (フロントエンドホスティング、/api/*をALBへプロキシ)
 ├── docker-compose.yml       # ローカル開発環境
 └── .env.example
 ```
@@ -87,6 +92,9 @@ aws cloudformation deploy --template-file infra/ecr.yml --stack-name aws-streamf
 # 5. ECS（ALB含む）
 aws cloudformation deploy --template-file infra/ecs.yml --stack-name aws-streamfinder-ecs --region ap-northeast-1 \
   --capabilities CAPABILITY_IAM
+
+# 6. S3 + CloudFront（ecsスタックのALB出力を参照するため、ecsより後に実行する）
+aws cloudformation deploy --template-file infra/s3.yml --stack-name aws-streamfinder-s3 --region ap-northeast-1
 ```
 
 ### 3. バックエンドのビルド & デプロイ
@@ -105,20 +113,34 @@ aws ecs update-service --cluster aws-streamfinder-cluster --service aws-streamfi
   --force-new-deployment --region ap-northeast-1
 ```
 
-### 4. フロントエンドから確認
+### 4. フロントエンドのビルド & デプロイ
+
+`VITE_API_BASE_URL` を空にしてビルドすると、API呼び出しが相対パス（`/api/...`）になり、CloudFront側の `/api/*` プロキシ設定と噛み合う。
 
 ```bash
-VITE_API_BASE_URL=http://<ALBのDNS名> npm run dev --prefix frontend
+# ビルド（相対パスでAPIを呼ぶようにする）
+VITE_API_BASE_URL="" npm run build --prefix frontend
+
+# S3へアップロード
+aws s3 sync frontend/dist s3://<s3-bucket> --delete --region ap-northeast-1
+
+# 更新を即時反映したい場合はCloudFrontキャッシュを削除
+aws cloudfront create-invalidation --distribution-id <distribution-id> --paths "/*"
 ```
 
-http://localhost:5173 を開いて検索する。フロントエンドの本番ホスティング（S3+CloudFront）はPhase 2で対応予定（[ARCHITECTURE.md](./ARCHITECTURE.md) 参照）。
+`<s3-bucket>` / `<distribution-id>` は `infra/s3.yml` のスタック出力（`BucketName` / `DistributionId`）から取得できる。
 
 ### 動作確認
 
 ```bash
 curl http://<ALBのDNS名>/health
 # → {"status":"ok"}
+
+curl https://<CloudFrontのドメイン>/api/search?query=Inception
+# → 検索結果のJSON
 ```
+
+ブラウザで `https://<CloudFrontのドメイン>` を開けば、AWS上だけで完結したフロントエンド+バックエンドとして使える（ローカルのフロントエンドを別途起動する必要はない）。
 
 ## 今回のスコープ（MVP）
 
@@ -130,8 +152,7 @@ curl http://<ALBのDNS名>/health
 
 今回の開発で複雑さを避けるために妥協した点。詳細と理由は [ARCHITECTURE.md](./ARCHITECTURE.md) の「今回省略した本番対応」を参照。
 
-- ALBがHTTPのみ（HTTPS未対応）
+- ALB自体はHTTPのみ（CloudFront⇔ALB間は平文。ユーザー向けはCloudFrontがHTTPS終端しているので実害は小さい）
 - ECSタスクはパブリックサブネット配置（NAT Gateway未使用）
 - ECSのタスク数は1（冗長化なし）
 - CI/CD未実装（手動デプロイ）
-- フロントエンドはAWS上に未デプロイ（ローカルから起動して利用）

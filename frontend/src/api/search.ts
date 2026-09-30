@@ -1,4 +1,7 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+// Nullish coalescing (not ||): an explicitly empty VITE_API_BASE_URL means
+// "same origin" (relative /api/... paths, routed by CloudFront in prod),
+// which must NOT fall back to the localhost default.
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
 
 export interface Provider {
   provider_id: number

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-aws-streamfinder — 映画/ドラマのタイトルを検索し、どのサブスク配信サービス（Netflix, Amazon Prime Video, Disney+, Huluなど）で観られるかを表示するアプリ。React + TypeScript フロントエンド、FastAPI バックエンド、DynamoDB キャッシュ、ECS Fargate + ALB にデプロイ、CloudFormation で構築。データソースは TMDb API。AWS本番コンテナ運用の練習用プロジェクトなので、各AWSサービスの選定理由は必ず [ARCHITECTURE.md](./ARCHITECTURE.md) に追記・維持すること。
+aws-streamfinder — 映画/ドラマのタイトルを検索し、どのサブスク配信サービス（Netflix, Amazon Prime Video, Disney+, Huluなど）で観られるかを表示するアプリ。React + TypeScript フロントエンド（S3 + CloudFront）、FastAPI バックエンド（ECS Fargate + ALB）、DynamoDB キャッシュ、CloudFormation で構築。データソースは TMDb API。AWS本番コンテナ運用の練習用プロジェクトなので、各AWSサービスの選定理由は必ず [ARCHITECTURE.md](./ARCHITECTURE.md) に追記・維持すること。
 
 ## Common commands
 
@@ -40,7 +40,7 @@ npm run build       # tsc typecheck + vite build
 
 ## Architecture
 
-**Request flow:** ブラウザ → ALB → ECS Fargate (FastAPI) → (cache-aside) DynamoDB → miss時のみ TMDb API。TMDbアクセストークンは Secrets Manager から ECS タスク起動時に注入され、環境変数として平文でコード・イメージ・CloudFormationイベント履歴に残らない。
+**Request flow (prod):** ブラウザ → CloudFront → (`/api/*`以外) S3の静的ファイル、または (`/api/*`) ALB → ECS Fargate (FastAPI) → (cache-aside) DynamoDB → miss時のみ TMDb API。フロントは相対パス（`/api/...`）で呼ぶため、ローカル(Vite dev)・本番(CloudFront)どちらでも同じコードで動く（aws-memoと同じ手法）。TMDbアクセストークンは Secrets Manager から ECS タスク起動時に注入され、環境変数として平文でコード・イメージ・CloudFormationイベント履歴に残らない。
 
 **Backend (`backend/app/`):**
 - `main.py` — FastAPI app、CORS、`/health`、`routers/search.py` を `/api` にマウント
@@ -53,13 +53,12 @@ npm run build       # tsc typecheck + vite build
 - `api/search.ts` — バックエンドの `/api/search` を叩く fetch wrapper
 - `components/SearchBar.tsx` / `ResultCard.tsx` — 検索フォームと結果カード（ポスター・タイトル・配信サービスバッジ）
 
-**Infra (`infra/*.yml`, CloudFormation):** デプロイ順は `vpc` → `dynamodb` → `secrets` → `ecr` → (バックエンドイメージ push) → `ecs`（ALB込み）。詳細コマンドは README 参照。
+**Infra (`infra/*.yml`, CloudFormation):** デプロイ順は `vpc` → `dynamodb` → `secrets` → `ecr` → (バックエンドイメージ push) → `ecs`（ALB込み） → `s3`（S3+CloudFront、`ecs`のALB出力をインポートするので最後）。詳細コマンドは README 参照。
 
 ## Known compromises (see ARCHITECTURE.md "今回省略した本番対応" for full list)
 
 意図的な簡略化であり見落としではない。指摘なく黙って直さないこと:
-- ALB は HTTP のみ（ACM証明書なし）
+- ALB自体は HTTP のみ（CloudFront⇔ALB間は平文、ユーザー向けはCloudFrontがHTTPS終端）
 - ECS タスクはパブリックサブネット配置、`DesiredCount: 1`
-- フロントエンドは AWS 上に未デプロイ（ローカルの Vite dev server からデプロイ済み ALB を叩く運用）
 - CI/CD 未実装（手動デプロイ）
 - 認証・お気に入り・非同期ワーカー・通知は未実装（Phase 2、ARCHITECTURE.md のロードマップ参照）
