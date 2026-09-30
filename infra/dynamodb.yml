@@ -1,0 +1,33 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: DynamoDB cache table for aws-streamfinder (TMDb API response cache)
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: aws-streamfinder
+
+Resources:
+  CacheTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${ProjectName}-cache
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: cache_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: cache_key
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+Outputs:
+  TableName:
+    Value: !Ref CacheTable
+    Export:
+      Name: !Sub ${ProjectName}-cache-table-name
+  TableArn:
+    Value: !GetAtt CacheTable.Arn
+    Export:
+      Name: !Sub ${ProjectName}-cache-table-arn
