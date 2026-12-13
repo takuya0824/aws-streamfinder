@@ -19,8 +19,6 @@ export interface SearchResultItem {
 }
 
 export interface SearchResponse {
-  query: string
-  region: string
   results: SearchResultItem[]
 }
 

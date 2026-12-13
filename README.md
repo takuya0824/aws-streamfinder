@@ -1,51 +1,63 @@
 # aws-streamfinder
 
-映画・ドラマのタイトルを検索すると、Netflix / Amazon Prime Video / Disney+ / Huluなど、どのサブスクで観られるかが分かるアプリ。AWS上でのコンテナ本番運用の練習台として作成。
+映画・ドラマのタイトルを検索すると、どのサブスク（Netflix / Amazon Prime Video / Disney+ / Hulu など）で観られるかが分かるアプリ。
 
-各AWSサービスをなぜ選んだかは [ARCHITECTURE.md](./ARCHITECTURE.md) を参照。
+## 主な機能
 
-## デモ
-
-https://d2rizx2icu42iu.cloudfront.net
-
-## 前提条件
-
-[TMDb](https://www.themoviedb.org/) のアカウントを作成し、APIリードアクセストークンを取得する（無料）。
-
-1. https://www.themoviedb.org/signup でアカウント作成
-2. 設定 → API から「APIリードアクセストークン (v4 auth)」を発行
-3. 発行したトークンを `.env` の `TMDB_ACCESS_TOKEN` に設定する（ローカル用）。AWS環境では Secrets Manager に格納する（後述）
+- 映画・ドラマをタイトルで検索（上位 8 件をポスター・公開年つきで表示）
+- 各作品を見放題で配信しているサービスを、ロゴつきで表示（日本の配信状況）
+- TMDb のレスポンスを DynamoDB に 24 時間キャッシュし、同じ検索では TMDb を呼ばない
 
 ## 技術スタック
 
-| レイヤー | 技術 |
-|---|---|
-| フロントエンド | React + TypeScript + Vite |
-| バックエンド | Python / FastAPI |
-| キャッシュ/DB | DynamoDB |
-| コンテナ | ECS Fargate + ECR |
-| ロードバランサ | ALB |
-| シークレット管理 | Secrets Manager |
-| IaC | CloudFormation |
-| 外部API | TMDb API |
+| レイヤー | 技術 | バージョン |
+|---|---|---|
+| フロントエンド | React + TypeScript + Vite | React 18 / TypeScript 5 / Vite 5 |
+| バックエンド | Python / FastAPI | Python 3.12 / FastAPI 0.115 |
+| キャッシュ | DynamoDB（ローカルは DynamoDB Local） | - |
+| シークレット管理 | Secrets Manager | - |
+| ホスティング | S3 + CloudFront | - |
+| コンテナ | ECS Fargate + ECR（ALB 経由） | - |
+| IaC | CloudFormation | - |
+| CI/CD | GitHub Actions | - |
+| 外部 API | TMDb API | v3 |
+
+## アーキテクチャ構成図
+
+![アーキテクチャ構成図](./docs/images/architecture.png)
 
 ## ディレクトリ構成
 
 ```
 aws-streamfinder/
-├── ARCHITECTURE.md        # AWSサービス選定理由
-├── frontend/               # React + TypeScript
-├── backend/                # FastAPI
-├── infra/                  # CloudFormation テンプレート
-│   ├── vpc.yml             # VPC・サブネット・IGW
-│   ├── ecr.yml              # ECR リポジトリ
-│   ├── dynamodb.yml         # DynamoDB キャッシュテーブル
-│   ├── secrets.yml          # Secrets Manager (TMDbアクセストークン)
-│   ├── ecs.yml              # ECS Fargate・ALB
-│   └── s3.yml                # S3 + CloudFront (フロントエンドホスティング、/api/*をALBへプロキシ)
-├── docker-compose.yml       # ローカル開発環境
-└── .env.example
+├── frontend/              # React + TypeScript
+├── backend/               # FastAPI
+│   └── tests/             # pytest テスト
+├── infra/                 # CloudFormation テンプレート
+│   ├── vpc.yml            # VPC・サブネット・IGW
+│   ├── dynamodb.yml       # DynamoDB キャッシュテーブル
+│   ├── secrets.yml        # Secrets Manager（TMDb アクセストークン）
+│   ├── ecr.yml            # ECR リポジトリ
+│   ├── ecs.yml            # ECS Fargate・ALB
+│   └── s3.yml             # S3・CloudFront（/api/* を ALB へ転送）
+├── .github/workflows/
+│   └── deploy-backend.yml # テスト → ECR へ push → ECS へデプロイ
+├── docker-compose.yml     # ローカル開発環境
+├── .env.example           # 環境変数サンプル
+└── docs/images/           # README の画像（アーキテクチャ構成図）
 ```
+
+## 必要な環境
+
+| ツール | バージョン |
+|---|---|
+| Docker / Docker Compose | Compose v2（`docker compose` コマンド） |
+| Node.js | 20（フロントエンドを Docker 外でビルドする場合） |
+| Python | 3.12（テストを Docker 外で実行する場合） |
+| AWS CLI | v2（AWS へデプロイする場合） |
+| TMDb の API リードアクセストークン | v4 auth（無料） |
+
+TMDb のトークンは、[TMDb](https://www.themoviedb.org/signup) でアカウントを作成し、設定 → API の「API リードアクセストークン」から発行する。
 
 ## セットアップ手順
 
@@ -62,16 +74,40 @@ docker compose up --build
 | バックエンド API | http://localhost:8000 |
 | DynamoDB Local | http://localhost:8001 |
 
-動作確認:
+キャッシュテーブルは、バックエンドの起動時に DynamoDB Local へ自動で作られる。
+
+#### 環境変数
+
+`.env` に設定する。AWS では ECS タスク定義（`infra/ecs.yml`）で設定する。
+
+| 変数名 | 説明 | 例 |
+|---|---|---|
+| `TMDB_ACCESS_TOKEN` | TMDb の API リードアクセストークン（必須。未設定だとバックエンドが起動しない）。AWS では Secrets Manager から注入する | `eyJhbGciOi...` |
+| `TMDB_REGION` | 配信サービスを調べる国（ISO 3166-1 の 2 文字）。API はリクエストで国を受け取らず、この値だけで決まる | `JP`（既定） |
+| `TMDB_LANGUAGE` | TMDb の検索結果の言語 | `ja-JP`（既定） |
+| `AWS_REGION` | DynamoDB のリージョン | `ap-northeast-1`（既定） |
+| `DYNAMODB_TABLE_NAME` | キャッシュに使う DynamoDB テーブル名 | `aws-streamfinder-cache`（既定） |
+| `DYNAMODB_ENDPOINT_URL` | DynamoDB Local の URL。`docker compose` では自動で設定する。AWS では設定しない | `http://dynamodb-local:8000` |
+| `CACHE_TTL_SECONDS` | TMDb のレスポンスをキャッシュする秒数 | `86400`（既定。24 時間） |
+| `VITE_API_BASE_URL` | フロントエンドが呼ぶバックエンドの URL。ビルド時に埋め込まれる。本番は空にしてビルドし、相対パス（`/api/...`）で呼ぶ | `http://localhost:8000`（既定） |
+
+#### テスト
 
 ```bash
-curl http://localhost:8000/health
-curl "http://localhost:8000/api/search?query=Inception"
+# Docker で実行する場合
+docker compose run --rm --no-deps backend pytest tests/ -v
+
+# 手元の Python で実行する場合
+cd backend
+pip install -r requirements.txt
+pytest tests/ -v
 ```
+
+TMDb と DynamoDB をモックしているため、トークンや DynamoDB の準備は不要。
 
 ### 2. AWSインフラのデプロイ（CloudFormation）
 
-依存関係の順にデプロイする。実リソースが作成され課金が発生するので、内容を理解した上で実行すること。
+依存関係の順にデプロイする。実リソースが作成され課金が発生する。
 
 ```bash
 # 1. VPC
@@ -80,24 +116,29 @@ aws cloudformation deploy --template-file infra/vpc.yml --stack-name aws-streamf
 # 2. DynamoDB
 aws cloudformation deploy --template-file infra/dynamodb.yml --stack-name aws-streamfinder-dynamodb --region ap-northeast-1
 
-# 3. Secrets Manager（TMDbアクセストークン）
+# 3. Secrets Manager（TMDb アクセストークン）
 aws cloudformation deploy --template-file infra/secrets.yml --stack-name aws-streamfinder-secrets --region ap-northeast-1 \
   --parameter-overrides TMDbAccessToken=<your-tmdb-access-token>
 
 # 4. ECR
 aws cloudformation deploy --template-file infra/ecr.yml --stack-name aws-streamfinder-ecr --region ap-northeast-1
 
-# ※ ECS デプロイ前にバックエンドイメージを ECR へプッシュする（手順3参照）
+# ※ ECS デプロイ前にバックエンドイメージを ECR へプッシュする（手順 3 参照）
 
 # 5. ECS（ALB含む）
+# ECRImageUri は必ず :latest タグを指定する。CI（GitHub Actions）は :latest を push して
+# 同じタスク定義のまま再起動するだけなので、別のタグを指定すると新しいイメージが反映されない。
 aws cloudformation deploy --template-file infra/ecs.yml --stack-name aws-streamfinder-ecs --region ap-northeast-1 \
-  --capabilities CAPABILITY_IAM
+  --capabilities CAPABILITY_IAM \
+  --parameter-overrides ECRImageUri=<account-id>.dkr.ecr.ap-northeast-1.amazonaws.com/aws-streamfinder-backend:latest
 
-# 6. S3 + CloudFront（ecsスタックのALB出力を参照するため、ecsより後に実行する）
+# 6. S3 + CloudFront（ecs スタックの ALB の出力を参照するため、ecs より後に実行する）
 aws cloudformation deploy --template-file infra/s3.yml --stack-name aws-streamfinder-s3 --region ap-northeast-1
 ```
 
 ### 3. バックエンドのビルド & デプロイ
+
+通常は GitHub Actions が自動でデプロイする（[CI/CD フロー](#cicd-フロー)）。初回のインフラ構築時や緊急時は手動で行う。
 
 ```bash
 # ECR ログイン
@@ -115,44 +156,49 @@ aws ecs update-service --cluster aws-streamfinder-cluster --service aws-streamfi
 
 ### 4. フロントエンドのビルド & デプロイ
 
-`VITE_API_BASE_URL` を空にしてビルドすると、API呼び出しが相対パス（`/api/...`）になり、CloudFront側の `/api/*` プロキシ設定と噛み合う。
+`VITE_API_BASE_URL` を空にしてビルドし、API を相対パス（`/api/...`）で呼ぶようにする。CloudFront が `/api/*` を ALB へ転送する。
 
 ```bash
-# ビルド（相対パスでAPIを呼ぶようにする）
+# ビルド
 VITE_API_BASE_URL="" npm run build --prefix frontend
 
-# S3へアップロード
+# S3 へアップロード
 aws s3 sync frontend/dist s3://<s3-bucket> --delete --region ap-northeast-1
 
-# 更新を即時反映したい場合はCloudFrontキャッシュを削除
+# CloudFront キャッシュ削除
 aws cloudfront create-invalidation --distribution-id <distribution-id> --paths "/*"
 ```
 
-`<s3-bucket>` / `<distribution-id>` は `infra/s3.yml` のスタック出力（`BucketName` / `DistributionId`）から取得できる。
+`<s3-bucket>` / `<distribution-id>` は `infra/s3.yml` のスタックの出力（`BucketName` / `DistributionId`）から取得できる。
+
+### 5. GitHub Secrets の設定
+
+リポジトリの **Settings → Secrets and variables → Actions** に登録する。
+
+| Secret名 | 説明 |
+|---|---|
+| `AWS_ACCESS_KEY_ID` | ECR への push と ECS の update-service の権限を持つ IAM ユーザーのアクセスキー |
+| `AWS_SECRET_ACCESS_KEY` | 同じ IAM ユーザーのシークレットキー |
 
 ### 動作確認
 
 ```bash
-curl http://<ALBのDNS名>/health
+curl http://<alb-dns>/health
 # → {"status":"ok"}
 
-curl https://<CloudFrontのドメイン>/api/search?query=Inception
-# → 検索結果のJSON
+curl "https://<cloudfront-domain>/api/search?query=Inception"
+# → 検索結果の JSON
 ```
 
-ブラウザで `https://<CloudFrontのドメイン>` を開けば、AWS上だけで完結したフロントエンド+バックエンドとして使える（ローカルのフロントエンドを別途起動する必要はない）。
+ブラウザで `https://<cloudfront-domain>` を開くと、AWS 上のフロントエンドとバックエンドで動作を確認できる。
 
-## 今回のスコープ（MVP）
+## CI/CD フロー
 
-- タイトル検索 → TMDbから配信サービス一覧を取得（日本 = JPリージョン固定）
-- DynamoDBによるTMDbレスポンスのキャッシュ（TTL 24時間）
-- 認証・お気に入り・通知・非同期ワーカーは未実装（[ARCHITECTURE.md](./ARCHITECTURE.md) のロードマップ参照）
+- `main`・`develop` への PR では、`backend/` 配下の変更があれば `pytest` だけを実行する（デプロイしない）
+- `main` ブランチへの push で自動デプロイ（手動実行も可。`main` 以外で手動実行したときはテストだけ）
+- `backend/` 配下の変更 → `pytest` を実行し、通過したときだけイメージをビルドして ECR へ push → ECS をローリングアップデート（新しいタスクがヘルスチェックを通ってから古いタスクを止めるので無停止）
+- フロントエンドは自動デプロイしない（[手順 4](#4-フロントエンドのビルド--デプロイ) で手動）
 
-## 改善点
+## ライセンス
 
-今回の開発で複雑さを避けるために妥協した点。詳細と理由は [ARCHITECTURE.md](./ARCHITECTURE.md) の「今回省略した本番対応」を参照。
-
-- ALB自体はHTTPのみ（CloudFront⇔ALB間は平文。ユーザー向けはCloudFrontがHTTPS終端しているので実害は小さい）
-- ECSタスクはパブリックサブネット配置（NAT Gateway未使用）
-- ECSのタスク数は1（冗長化なし）
-- CI/CD未実装（手動デプロイ）
+MIT License。詳細は [LICENSE](./LICENSE) を参照。
