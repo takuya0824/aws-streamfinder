@@ -54,14 +54,14 @@ npm run build       # tsc typecheck + vite build
 - `api/search.ts` — バックエンドの `/api/search` を叩く fetch wrapper
 - `components/SearchBar.tsx` / `ResultCard.tsx` — 検索フォームと結果カード（ポスター・タイトル・配信サービスバッジ）
 
-**Infra (`infra/*.yml`, CloudFormation):** デプロイ順は `vpc` → `dynamodb` → `secrets` → `ecr` → (バックエンドイメージ push) → `ecs`（ALB込み） → `s3`（S3+CloudFront、`ecs`のALB出力をインポートするので最後）。スタック間は CloudFormation の Export / `Fn::ImportValue` でつながる。TMDb トークンはタスク定義の `Secrets` で Secrets Manager から注入する。詳細コマンドは README 参照。
+**Infra (`infra/*.yml`, CloudFormation):** デプロイ順は `vpc` → `dynamodb` → `secrets` → `ecr` → (バックエンドイメージ push) → `ecs`（ALB込み） → `s3`（S3+CloudFront、`ecs`のALB出力をインポートするので最後）。`github-oidc`（GitHub Actions 用の OIDC プロバイダーとデプロイ用ロール `aws-streamfinder-github-actions`）はほかのスタックを参照せず、名前から ARN を組み立てて権限を絞っているので、いつ作ってもよい。スタック間は CloudFormation の Export / `Fn::ImportValue` でつながる。TMDb トークンはタスク定義の `Secrets` で Secrets Manager から注入する。詳細コマンドは README 参照、削除手順は `notes/teardown.md`（git の管理外）。
 
-**CI/CD (`.github/workflows/deploy-backend.yml`):** `main`・`develop` への PR（`backend/**` の変更）では `pytest` だけを実行する。デプロイは main だけに限っており（`check-deploy-target` ジョブの `if: github.ref == 'refs/heads/main'`）、さらに `check-deploy-target` が GitHub Secrets の AWS の認証情報と ECS サービス（`aws ecs describe-services`）があるかを確かめ、なければ `build-and-deploy` をスキップする。AWS のスタックを削除しているあいだもワークフローは失敗しない。認証エラーなど、クラスターがない以外のエラーはスキップせずに失敗させる。`main` の `backend/**` への push（または main での手動実行）で `pytest` → 通過時のみイメージをビルドして ECR に `latest` と commit SHA のタグで push → `aws ecs update-service --force-new-deployment` で `services-stable` まで待つ。タスク定義は作り直さず同じリビジョンのまま再起動するだけなので、`infra/ecs.yml` の `ECRImageUri` パラメータに `:latest` タグの URI を渡している前提で新イメージが反映される。無停止になるのは `infra/ecs.yml` の `DeploymentConfiguration`（Min 100% / Max 200%）による。フロントエンドのデプロイは自動化されておらず、README の手順で手動で行う。
+**CI/CD (`.github/workflows/`):** AWS の認証は OIDC。リポジトリの変数 `AWS_ROLE_ARN` のロールを `configure-aws-credentials` の `role-to-assume` で引き受ける（Secrets は使わない）。ロールの信頼ポリシーは `repo:takuya0824/aws-streamfinder:ref:refs/heads/main` だけを許すので、PR や main 以外のブランチからは AWS に触れない。`deploy-backend.yml` と `deploy-frontend.yml` は同じ形で、PR（`main`・`develop` 向け）ではテスト／ビルドだけを行い、main では `check-deploy-target` ジョブ（`if: github.ref == 'refs/heads/main'`）がデプロイ先を確かめる。`AWS_ROLE_ARN` がない、または ECS サービス（`aws ecs describe-services`）／s3 スタック（`describe-stacks`）がないときはデプロイのジョブをスキップし、ワークフローは失敗しない。それ以外のエラー（認証エラーなど）はスキップせずに失敗させる。バックエンドは `pytest` 通過時のみイメージを ECR に `latest` と commit SHA のタグで push し、`aws ecs update-service --force-new-deployment` で `services-stable` まで待つ。タスク定義は作り直さず同じリビジョンのまま再起動するだけなので、`ECRImageUri` パラメータに `:latest` タグの URI を渡している前提で新イメージが反映される。無停止になるのは `infra/ecs.yml` の `DeploymentConfiguration`（Min 100% / Max 200%）による。フロントエンドは `VITE_API_BASE_URL=""` でビルドし、s3 スタックの出力（`BucketName`・`DistributionId`）を読んで S3 へ sync し、CloudFront のキャッシュを削除する。`branch-policy.yml` は PR の向きとブランチ名を検査する（ルールセットがないので必須チェックではない）。
 
 ## Known compromises (see `notes/improvements.md` for full list)
 
 意図的な簡略化であり見落としではない。指摘なく黙って直さないこと:
 - ALB自体は HTTP のみ（CloudFront⇔ALB間は平文、ユーザー向けはCloudFrontがHTTPS終端）
 - ECS タスクはパブリックサブネット配置、`DesiredCount: 1`
-- CI/CD は GitHub Actions（`.github/workflows/deploy-backend.yml`）で実装済み。AWS認証はIAMユーザーの長期アクセスキー（GitHub Secrets）であり、OIDC化は未対応
+- リポジトリは非公開・無料プランのため、GitHub のルールセットと push protection は使えない（ブランチ運用の守りは手元の git hook と `branch-policy` だけ）。`delete_branch_on_merge` は、リリース PR のマージで develop が消えないよう無効にしている
 - 認証・お気に入り・非同期ワーカー・通知は未実装（Phase 2、`notes/ARCHITECTURE.md` のロードマップ参照）
