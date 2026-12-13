@@ -39,9 +39,12 @@ aws-streamfinder/
 │   ├── secrets.yml        # Secrets Manager（TMDb アクセストークン）
 │   ├── ecr.yml            # ECR リポジトリ
 │   ├── ecs.yml            # ECS Fargate・ALB
-│   └── s3.yml             # S3・CloudFront（/api/* を ALB へ転送）
+│   ├── s3.yml             # S3・CloudFront（/api/* を ALB へ転送）
+│   └── github-oidc.yml    # GitHub Actions 用の OIDC プロバイダー・デプロイ用 IAM ロール
 ├── .github/workflows/
-│   └── deploy-backend.yml # テスト → ECR へ push → ECS へデプロイ
+│   ├── deploy-backend.yml # テスト → ECR へ push → ECS へデプロイ
+│   ├── deploy-frontend.yml # ビルド → S3 へ sync → CloudFront のキャッシュ削除
+│   └── branch-policy.yml  # PR の向きとブランチ名の検査
 ├── docker-compose.yml     # ローカル開発環境
 ├── .env.example           # 環境変数サンプル
 └── docs/images/           # README の画像（アーキテクチャ構成図）
@@ -134,7 +137,13 @@ aws cloudformation deploy --template-file infra/ecs.yml --stack-name aws-streamf
 
 # 6. S3 + CloudFront（ecs スタックの ALB の出力を参照するため、ecs より後に実行する）
 aws cloudformation deploy --template-file infra/s3.yml --stack-name aws-streamfinder-s3 --region ap-northeast-1
+
+# 7. GitHub Actions 用の OIDC ロール（ほかのスタックに依存しないので、いつ作ってもよい）
+aws cloudformation deploy --template-file infra/github-oidc.yml --stack-name aws-streamfinder-github-oidc --region ap-northeast-1 \
+  --capabilities CAPABILITY_NAMED_IAM
 ```
+
+`<account-id>` は `aws sts get-caller-identity --query Account --output text` で確認できる。
 
 ### 3. バックエンドのビルド & デプロイ
 
@@ -156,6 +165,8 @@ aws ecs update-service --cluster aws-streamfinder-cluster --service aws-streamfi
 
 ### 4. フロントエンドのビルド & デプロイ
 
+通常は GitHub Actions が自動でデプロイする（[CI/CD フロー](#cicd-フロー)）。初回のインフラ構築時や緊急時は手動で行う。
+
 `VITE_API_BASE_URL` を空にしてビルドし、API を相対パス（`/api/...`）で呼ぶようにする。CloudFront が `/api/*` を ALB へ転送する。
 
 ```bash
@@ -171,14 +182,20 @@ aws cloudfront create-invalidation --distribution-id <distribution-id> --paths "
 
 `<s3-bucket>` / `<distribution-id>` は `infra/s3.yml` のスタックの出力（`BucketName` / `DistributionId`）から取得できる。
 
-### 5. GitHub Secrets の設定
+### 5. GitHub Actions の変数の設定
 
-リポジトリの **Settings → Secrets and variables → Actions** に登録する。
+GitHub Actions は OIDC で IAM ロールを引き受けて AWS にデプロイするので、アクセスキー（Secrets）は使わない。リポジトリの **Settings → Secrets and variables → Actions → Variables** に、ロールの ARN を登録する。
 
-| Secret名 | 説明 |
+| 変数名 | 説明 |
 |---|---|
-| `AWS_ACCESS_KEY_ID` | ECR への push と ECS の update-service の権限を持つ IAM ユーザーのアクセスキー |
-| `AWS_SECRET_ACCESS_KEY` | 同じ IAM ユーザーのシークレットキー |
+| `AWS_ROLE_ARN` | `infra/github-oidc.yml` のスタックの出力 `DeployRoleArn`（`arn:aws:iam::<account-id>:role/aws-streamfinder-github-actions`） |
+
+```bash
+gh variable set AWS_ROLE_ARN --body "$(aws cloudformation describe-stacks --stack-name aws-streamfinder-github-oidc \
+  --region ap-northeast-1 --query "Stacks[0].Outputs[?OutputKey=='DeployRoleArn'].OutputValue" --output text)"
+```
+
+ロールを引き受けられるのは、このリポジトリの `main` ブランチで動くワークフローだけ。
 
 ### 動作確認
 
@@ -194,11 +211,11 @@ curl "https://<cloudfront-domain>/api/search?query=Inception"
 
 ## CI/CD フロー
 
-- `main`・`develop` への PR では、`backend/` 配下の変更があれば `pytest` だけを実行する（デプロイしない）
-- `main` ブランチへの push で自動デプロイ（手動実行も可。`main` 以外で手動実行したときはテストだけ）
-- GitHub Secrets の AWS の認証情報か、デプロイ先の ECS サービスがないときは、デプロイをスキップする（AWS のスタックを削除しているあいだも、ワークフローは失敗しない）
+- `main` ブランチへの push で自動デプロイ（手動実行も可。`main` 以外で手動実行したときはテスト・ビルドだけ）
 - `backend/` 配下の変更 → `pytest` を実行し、通過したときだけイメージをビルドして ECR へ push → ECS をローリングアップデート（新しいタスクがヘルスチェックを通ってから古いタスクを止めるので無停止）
-- フロントエンドは自動デプロイしない（[手順 4](#4-フロントエンドのビルド--デプロイ) で手動）
+- `frontend/` 配下の変更 → ビルドし、S3 へ sync → CloudFront のキャッシュ削除
+- `main`・`develop` への PR では、テスト（`backend/`）とビルド（`frontend/`）だけを実行する（デプロイしない）
+- 変数 `AWS_ROLE_ARN` がないとき、またはデプロイ先（ECS サービス・s3 スタック）がないときは、デプロイをスキップする（AWS のスタックを削除しているあいだも、ワークフローは失敗しない）
 
 ## ライセンス
 

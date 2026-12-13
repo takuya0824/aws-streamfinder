@@ -35,31 +35,35 @@ jobs:
       - run: pytest tests/ -v
         working-directory: ./backend
 
-  # デプロイ先（GitHub Secrets と ECS サービス）があるかを確かめる。
+  # デプロイ先（OIDC のロールと ECS サービス）があるかを確かめる。
   # AWS のスタックを削除しているあいだは、デプロイを失敗させずにスキップする。
   check-deploy-target:
     needs: test
     # PR（ref が refs/pull/...）と main 以外での手動実行では、テストだけ行いデプロイしない
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
     outputs:
-      exists: ${{ steps.check.outputs.exists }}
+      exists: ${{ steps.check.outputs.exists || 'false' }}
     steps:
-      - id: check
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        run: |
-          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-            echo "::notice::GitHub Secrets に AWS の認証情報がないため、デプロイをスキップする"
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+      - name: Skip when the deploy role is not set
+        if: vars.AWS_ROLE_ARN == ''
+        run: echo "::notice::リポジトリの変数 AWS_ROLE_ARN がないため、デプロイをスキップする"
 
+      - if: vars.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: check
+        if: vars.AWS_ROLE_ARN != ''
+        run: |
           # 認証エラーなど、クラスターがない以外のエラーはスキップせずに失敗させる
           if ! status=$(aws ecs describe-services \
                 --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
-                --region "$AWS_REGION" --query 'services[0].status' --output text 2>err.txt); then
+                --query 'services[0].status' --output text 2>err.txt); then
             if grep -q ClusterNotFoundException err.txt; then
               status=MISSING
             else
@@ -81,13 +85,13 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
       - id: ecr-login
@@ -110,10 +114,8 @@ jobs:
           aws ecs update-service \
             --cluster "$ECS_CLUSTER" \
             --service "$ECS_SERVICE" \
-            --force-new-deployment \
-            --region "$AWS_REGION"
+            --force-new-deployment
 
           aws ecs wait services-stable \
             --cluster "$ECS_CLUSTER" \
-            --services "$ECS_SERVICE" \
-            --region "$AWS_REGION"
+            --services "$ECS_SERVICE"
