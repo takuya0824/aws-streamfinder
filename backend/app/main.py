@@ -4,12 +4,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.routers import search
-from app.services.cache import ensure_table_exists
+from app.services import cache
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    ensure_table_exists()
+    cache.ensure_table_exists()
     yield
 
 

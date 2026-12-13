@@ -34,8 +34,6 @@ def test_search_returns_providers(client):
     assert resp.status_code == 200
 
     data = resp.json()
-    assert data["query"] == "Test Movie"
-    assert data["region"] == "JP"
     assert len(data["results"]) == 1
 
     result = data["results"][0]

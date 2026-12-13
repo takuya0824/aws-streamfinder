@@ -169,6 +169,13 @@ Resources:
       TaskDefinition: !Ref TaskDefinition
       LaunchType: FARGATE
       DesiredCount: 1
+      # MaximumPercent 200 により、デプロイ時は新タスクを起動してALBヘルスチェック
+      # を通過させてから旧タスクを止める（無停止ローリングアップデート）。
+      # DesiredCount 1 でも瞬間的に2タスクになる猶予がある。
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+      HealthCheckGracePeriodSeconds: 30
       NetworkConfiguration:
         AwsvpcConfiguration:
           AssignPublicIp: ENABLED

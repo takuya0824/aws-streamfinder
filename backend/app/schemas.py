@@ -17,6 +17,4 @@ class SearchResultItem(BaseModel):
 
 
 class SearchResponse(BaseModel):
-    query: str
-    region: str
     results: list[SearchResultItem]

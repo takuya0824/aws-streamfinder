@@ -13,9 +13,8 @@ router = APIRouter()
 @router.get("/search", response_model=SearchResponse)
 async def search(
     query: str = Query(..., min_length=1),
-    region: str | None = Query(default=None),
 ) -> SearchResponse:
-    region = region or settings.tmdb_region
+    region = settings.tmdb_region
     search_key = f"search:multi:{query.strip().lower()}"
 
     cached_search = cache.get_cached(search_key)
@@ -31,7 +30,7 @@ async def search(
             *[_with_providers(client, item, region) for item in items]
         )
 
-    return SearchResponse(query=query, region=region, results=list(results))
+    return SearchResponse(results=list(results))
 
 
 async def _with_providers(
