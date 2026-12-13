@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import { SearchResultItem } from '../api/search'
 
-const POSTER_BASE_URL = 'https://image.tmdb.org/t/p/w300'
+const POSTER_BASE_URL = 'https://image.tmdb.org/t/p/w154'
 const LOGO_BASE_URL = 'https://image.tmdb.org/t/p/w45'
 
 const PROVIDER_COLORS: [string, string][] = [
@@ -20,6 +21,8 @@ const PROVIDER_COLORS: [string, string][] = [
   ['apple tv', '#AAAAAA'],
 ]
 const DEFAULT_PROVIDER_COLOR = '#8a8f98'
+// 最初に見せる配信サービスの数。残りは「+N」で開く
+const VISIBLE_PROVIDERS = 5
 
 function getProviderColor(providerName: string): string {
   const lower = providerName.toLowerCase()
@@ -29,6 +32,9 @@ function getProviderColor(providerName: string): string {
 
 export function ResultCard({ item }: { item: SearchResultItem }) {
   const year = item.release_date?.slice(0, 4)
+  const [expanded, setExpanded] = useState(false)
+  const providers = expanded ? item.providers : item.providers.slice(0, VISIBLE_PROVIDERS)
+  const hiddenCount = item.providers.length - providers.length
 
   return (
     <div className="result-card">
@@ -42,27 +48,33 @@ export function ResultCard({ item }: { item: SearchResultItem }) {
         <div className="poster poster-placeholder">No Image</div>
       )}
       <div className="result-info">
-        <h3>
-          {item.title} {year && <span className="year">({year})</span>}
-        </h3>
-        <span className="media-type">{item.media_type === 'tv' ? 'TV' : '映画'}</span>
+        <h3>{item.title}</h3>
+        <div className="meta">
+          <span className="media-type">{item.media_type === 'tv' ? 'TV' : '映画'}</span>
+          {year && <span className="year">{year}</span>}
+        </div>
         {item.providers.length > 0 ? (
           <div className="providers">
-            {item.providers.map((p) => {
+            {providers.map((p) => {
               const color = getProviderColor(p.provider_name)
               return (
                 <span
                   key={p.provider_id}
                   className="provider-badge"
-                  style={{ borderLeftColor: color, color }}
+                  style={{ borderLeftColor: color }}
                 >
                   {p.logo_path && (
-                    <img src={`${LOGO_BASE_URL}${p.logo_path}`} alt={p.provider_name} />
+                    <img src={`${LOGO_BASE_URL}${p.logo_path}`} alt="" />
                   )}
                   {p.provider_name}
                 </span>
               )
             })}
+            {hiddenCount > 0 && (
+              <button type="button" className="more-providers" onClick={() => setExpanded(true)}>
+                +{hiddenCount}
+              </button>
+            )}
           </div>
         ) : (
           <p className="no-providers">配信中のサブスクは見つかりませんでした</p>
