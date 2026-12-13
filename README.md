@@ -91,6 +91,7 @@ docker compose up --build
 | `AWS_REGION` | DynamoDB のリージョン | `ap-northeast-1`（既定） |
 | `DYNAMODB_TABLE_NAME` | キャッシュに使う DynamoDB テーブル名 | `aws-streamfinder-cache`（既定） |
 | `DYNAMODB_ENDPOINT_URL` | DynamoDB Local の URL。`docker compose` では自動で設定する。AWS では設定しない | `http://dynamodb-local:8000` |
+| `CORS_ALLOW_ORIGINS` | 別オリジンから API を呼ぶことを許可するオリジン（JSON の配列）。`docker compose` ではフロントエンドの `http://localhost:5173` を自動で設定する。本番は画面と API が同じ CloudFront のドメインなので設定しない（どのオリジンも許可しない） | `["http://localhost:5173"]` |
 | `CACHE_TTL_SECONDS` | TMDb のレスポンスをキャッシュする秒数 | `86400`（既定。24 時間） |
 | `VITE_API_BASE_URL` | フロントエンドが呼ぶバックエンドの URL。ビルド時に埋め込まれる。本番は空にしてビルドし、相対パス（`/api/...`）で呼ぶ | `http://localhost:8000`（既定） |
 

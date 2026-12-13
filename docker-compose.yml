@@ -18,6 +18,7 @@ services:
       AWS_REGION: ${AWS_REGION:-ap-northeast-1}
       DYNAMODB_TABLE_NAME: ${DYNAMODB_TABLE_NAME:-aws-streamfinder-cache}
       DYNAMODB_ENDPOINT_URL: http://dynamodb-local:8000
+      CORS_ALLOW_ORIGINS: '["http://localhost:5173"]'
       AWS_ACCESS_KEY_ID: local
       AWS_SECRET_ACCESS_KEY: local
     depends_on:
