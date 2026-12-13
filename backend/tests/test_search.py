@@ -45,3 +45,9 @@ def test_search_caches_by_normalized_query(client, mock_cache):
     client.get("/api/search", params={"query": "Test Movie"})
     assert "search:multi:test movie" in mock_cache
     assert "providers:movie:1:JP" in mock_cache
+
+
+def test_cors_not_allowed_by_default(client):
+    # 本番の設定（CORS_ALLOW_ORIGINS が空）では、別オリジンに API の結果を読ませない
+    resp = client.get("/health", headers={"Origin": "https://evil.example.com"})
+    assert "access-control-allow-origin" not in resp.headers
