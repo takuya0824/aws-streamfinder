@@ -1,0 +1,113 @@
+name: Deploy frontend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/deploy-frontend.yml"
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/deploy-frontend.yml"
+  workflow_dispatch: {}
+
+env:
+  AWS_REGION: ap-northeast-1
+  S3_STACK: aws-streamfinder-s3
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+        working-directory: ./frontend
+
+      # VITE_API_BASE_URL を空にして、API を相対パス（/api/...）で呼ぶ。CloudFront が /api/* を ALB へ転送する
+      - run: npm run build
+        working-directory: ./frontend
+        env:
+          VITE_API_BASE_URL: ""
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+  # デプロイ先（OIDC のロールと s3 スタック）があるかを確かめ、S3 バケットと CloudFront の ID を取り出す。
+  # AWS のスタックを削除しているあいだは、デプロイを失敗させずにスキップする。
+  check-deploy-target:
+    needs: build
+    # PR（ref が refs/pull/...）と main 以外での手動実行では、ビルドだけ行いデプロイしない
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    outputs:
+      exists: ${{ steps.check.outputs.exists || 'false' }}
+      bucket: ${{ steps.check.outputs.bucket }}
+      distribution-id: ${{ steps.check.outputs.distribution-id }}
+    steps:
+      - name: Skip when the deploy role is not set
+        if: vars.AWS_ROLE_ARN == ''
+        run: echo "::notice::リポジトリの変数 AWS_ROLE_ARN がないため、デプロイをスキップする"
+
+      - if: vars.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: check
+        if: vars.AWS_ROLE_ARN != ''
+        run: |
+          # 認証エラーなど、スタックがない以外のエラーはスキップせずに失敗させる
+          if ! outputs=$(aws cloudformation describe-stacks --stack-name "$S3_STACK" \
+                --query 'Stacks[0].Outputs[?OutputKey==`BucketName` || OutputKey==`DistributionId`].[OutputKey,OutputValue]' \
+                --output text 2>err.txt); then
+            if grep -q "does not exist" err.txt; then
+              echo "::notice::スタック $S3_STACK がないため、デプロイをスキップする"
+              echo "exists=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            cat err.txt >&2
+            exit 1
+          fi
+
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+          echo "bucket=$(echo "$outputs" | awk '$1=="BucketName"{print $2}')" >> "$GITHUB_OUTPUT"
+          echo "distribution-id=$(echo "$outputs" | awk '$1=="DistributionId"{print $2}')" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: check-deploy-target
+    if: needs.check-deploy-target.outputs.exists == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    env:
+      BUCKET: ${{ needs.check-deploy-target.outputs.bucket }}
+      DISTRIBUTION_ID: ${{ needs.check-deploy-target.outputs.distribution-id }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: dist
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload to S3 and invalidate CloudFront cache
+        run: |
+          aws s3 sync dist "s3://$BUCKET" --delete
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*"
