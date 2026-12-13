@@ -9,10 +9,12 @@ Parameters:
   ProjectName:
     Type: String
     Default: aws-streamfinder
-  GitHubRepository:
+  # OIDC トークンの sub の先頭部分。このリポジトリは変わらない ID を含む形（owner@ID/repo@ID）になっている。
+  # 確認方法: gh api repos/<owner>/<repo>/actions/oidc/customization/sub の sub_claim_prefix
+  GitHubSubjectPrefix:
     Type: String
-    Default: takuya0824/aws-streamfinder
-    Description: owner/repo of the GitHub repository allowed to assume the role
+    Default: repo:takuya0824@92192252/aws-streamfinder@1397464995
+    Description: sub claim prefix of the GitHub repository allowed to assume the role
 
 Resources:
   GitHubOIDCProvider:
@@ -36,7 +38,7 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepository}:ref:refs/heads/main
+                token.actions.githubusercontent.com:sub: !Sub ${GitHubSubjectPrefix}:ref:refs/heads/main
       Policies:
         - PolicyName: Deploy
           PolicyDocument:
