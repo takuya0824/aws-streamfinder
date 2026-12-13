@@ -194,7 +194,8 @@ curl "https://<cloudfront-domain>/api/search?query=Inception"
 
 ## CI/CD フロー
 
-- `main` ブランチへの push で自動デプロイ（手動実行も可）
+- `main`・`develop` への PR では、`backend/` 配下の変更があれば `pytest` だけを実行する（デプロイしない）
+- `main` ブランチへの push で自動デプロイ（手動実行も可。`main` 以外で手動実行したときはテストだけ）
 - `backend/` 配下の変更 → `pytest` を実行し、通過したときだけイメージをビルドして ECR へ push → ECS をローリングアップデート（新しいタスクがヘルスチェックを通ってから古いタスクを止めるので無停止）
 - フロントエンドは自動デプロイしない（[手順 4](#4-フロントエンドのビルド--デプロイ) で手動）
 

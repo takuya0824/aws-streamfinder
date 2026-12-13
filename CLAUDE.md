@@ -56,7 +56,7 @@ npm run build       # tsc typecheck + vite build
 
 **Infra (`infra/*.yml`, CloudFormation):** デプロイ順は `vpc` → `dynamodb` → `secrets` → `ecr` → (バックエンドイメージ push) → `ecs`（ALB込み） → `s3`（S3+CloudFront、`ecs`のALB出力をインポートするので最後）。スタック間は CloudFormation の Export / `Fn::ImportValue` でつながる。TMDb トークンはタスク定義の `Secrets` で Secrets Manager から注入する。詳細コマンドは README 参照。
 
-**CI/CD (`.github/workflows/deploy-backend.yml`):** `main` の `backend/**` への push（または手動実行）で `pytest` → 通過時のみイメージをビルドして ECR に `latest` と commit SHA のタグで push → `aws ecs update-service --force-new-deployment` で `services-stable` まで待つ。タスク定義は作り直さず同じリビジョンのまま再起動するだけなので、`infra/ecs.yml` の `ECRImageUri` パラメータに `:latest` タグの URI を渡している前提で新イメージが反映される。無停止になるのは `infra/ecs.yml` の `DeploymentConfiguration`（Min 100% / Max 200%）による。フロントエンドのデプロイは自動化されておらず、README の手順で手動で行う。
+**CI/CD (`.github/workflows/deploy-backend.yml`):** `main`・`develop` への PR（`backend/**` の変更）では `pytest` だけを実行する。`build-and-deploy` ジョブは `if: github.ref == 'refs/heads/main'` で main だけに限っている。`main` の `backend/**` への push（または main での手動実行）で `pytest` → 通過時のみイメージをビルドして ECR に `latest` と commit SHA のタグで push → `aws ecs update-service --force-new-deployment` で `services-stable` まで待つ。タスク定義は作り直さず同じリビジョンのまま再起動するだけなので、`infra/ecs.yml` の `ECRImageUri` パラメータに `:latest` タグの URI を渡している前提で新イメージが反映される。無停止になるのは `infra/ecs.yml` の `DeploymentConfiguration`（Min 100% / Max 200%）による。フロントエンドのデプロイは自動化されておらず、README の手順で手動で行う。
 
 ## Known compromises (see `notes/improvements.md` for full list)
 

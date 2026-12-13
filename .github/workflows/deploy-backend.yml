@@ -6,6 +6,11 @@ on:
     paths:
       - "backend/**"
       - ".github/workflows/deploy-backend.yml"
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - "backend/**"
+      - ".github/workflows/deploy-backend.yml"
   workflow_dispatch: {}
 
 env:
@@ -32,6 +37,8 @@ jobs:
 
   build-and-deploy:
     needs: test
+    # PR（ref が refs/pull/...）と main 以外での手動実行では、テストだけ行いデプロイしない
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
