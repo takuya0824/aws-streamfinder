@@ -5,3 +5,6 @@ __pycache__/
 node_modules/
 dist/
 .DS_Store
+
+# 個人用のメモ（git で管理しない）
+notes/
