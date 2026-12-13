@@ -200,11 +200,17 @@ gh variable set AWS_ROLE_ARN --body "$(aws cloudformation describe-stacks --stac
 ### 動作確認
 
 ```bash
-curl http://<alb-dns>/health
-# → {"status":"ok"}
-
 curl "https://<cloudfront-domain>/api/search?query=Inception"
 # → 検索結果の JSON
+```
+
+ALB は CloudFront からの接続だけを受け付ける（セキュリティグループの接続元を CloudFront の managed prefix list に限定）ので、ALB の DNS 名に直接アクセスしても応答しない。バックエンドのヘルスチェックの状態は、ターゲットグループで確認する。
+
+```bash
+aws elbv2 describe-target-health --region ap-northeast-1 \
+  --target-group-arn "$(aws elbv2 describe-target-groups --names aws-streamfinder-tg --region ap-northeast-1 --query 'TargetGroups[0].TargetGroupArn' --output text)" \
+  --query 'TargetHealthDescriptions[].TargetHealth.State' --output text
+# → healthy
 ```
 
 ブラウザで `https://<cloudfront-domain>` を開くと、AWS 上のフロントエンドとバックエンドで動作を確認できる。
