@@ -47,7 +47,7 @@ npm run build       # tsc typecheck + vite build
 - `config.py` — `pydantic-settings` の `Settings`。`tmdb_access_token`, `tmdb_region`(既定`JP`), `dynamodb_table_name`, `dynamodb_endpoint_url`(ローカル用), `aws_region` を読む
 - `services/tmdb_client.py` — TMDb `/search/multi` と `/{movie|tv}/{id}/watch/providers` を叩く httpx 非同期クライアント
 - `services/cache.py` — DynamoDB cache-aside。`get_cached(key)` / `put_cached(key, payload, ttl_seconds)`
-- `routers/search.py` — `GET /api/search?query=&region=` 。キャッシュ確認 → miss なら TMDb 呼び出し → キャッシュ書き込み → レスポンス
+- `routers/search.py` — `GET /api/search?query=` 。リージョンはリクエストでは受け取らず、`settings.tmdb_region` を使う。キャッシュ確認 → miss なら TMDb 呼び出し → キャッシュ書き込み → レスポンス
 
 **Frontend (`frontend/src/`):**
 - `api/search.ts` — バックエンドの `/api/search` を叩く fetch wrapper
