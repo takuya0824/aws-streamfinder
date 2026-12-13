@@ -35,10 +35,49 @@ jobs:
       - run: pytest tests/ -v
         working-directory: ./backend
 
-  build-and-deploy:
+  # デプロイ先（GitHub Secrets と ECS サービス）があるかを確かめる。
+  # AWS のスタックを削除しているあいだは、デプロイを失敗させずにスキップする。
+  check-deploy-target:
     needs: test
     # PR（ref が refs/pull/...）と main 以外での手動実行では、テストだけ行いデプロイしない
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      exists: ${{ steps.check.outputs.exists }}
+    steps:
+      - id: check
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::notice::GitHub Secrets に AWS の認証情報がないため、デプロイをスキップする"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 認証エラーなど、クラスターがない以外のエラーはスキップせずに失敗させる
+          if ! status=$(aws ecs describe-services \
+                --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+                --region "$AWS_REGION" --query 'services[0].status' --output text 2>err.txt); then
+            if grep -q ClusterNotFoundException err.txt; then
+              status=MISSING
+            else
+              cat err.txt >&2
+              exit 1
+            fi
+          fi
+
+          if [ "$status" = "ACTIVE" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::ECS サービス $ECS_SERVICE（クラスター $ECS_CLUSTER）がないため、デプロイをスキップする"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-deploy:
+    needs: check-deploy-target
+    if: needs.check-deploy-target.outputs.exists == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
