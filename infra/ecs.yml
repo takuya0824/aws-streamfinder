@@ -8,6 +8,12 @@ Parameters:
   ECRImageUri:
     Type: String
     Description: ECR image URI for backend
+  # CloudFront がオリジンへ接続するときの IP の一覧（AWS 管理の prefix list）。ID はリージョンごとに違う。
+  # 確認方法: aws ec2 describe-managed-prefix-lists --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing
+  CloudFrontPrefixListId:
+    Type: String
+    Default: pl-58a04531
+    Description: Managed prefix list ID of com.amazonaws.global.cloudfront.origin-facing in this region
 
 Resources:
   ECSCluster:
@@ -21,11 +27,12 @@ Resources:
       GroupDescription: ALB security group
       VpcId:
         Fn::ImportValue: !Sub "${ProjectName}-vpc-id"
+      # CloudFront からの接続だけを受け付け、ALB の DNS 名で直接アクセスされないようにする
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 80
           ToPort: 80
-          CidrIp: 0.0.0.0/0
+          SourcePrefixListId: !Ref CloudFrontPrefixListId
 
   ECSSecurityGroup:
     Type: AWS::EC2::SecurityGroup
