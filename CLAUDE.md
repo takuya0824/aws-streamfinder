@@ -60,5 +60,5 @@ npm run build       # tsc typecheck + vite build
 意図的な簡略化であり見落としではない。指摘なく黙って直さないこと:
 - ALB自体は HTTP のみ（CloudFront⇔ALB間は平文、ユーザー向けはCloudFrontがHTTPS終端）
 - ECS タスクはパブリックサブネット配置、`DesiredCount: 1`
-- CI/CD 未実装（手動デプロイ）
+- CI/CD は GitHub Actions（`.github/workflows/deploy-backend.yml`）で実装済み。AWS認証はIAMユーザーの長期アクセスキー（GitHub Secrets）であり、OIDC化は未対応
 - 認証・お気に入り・非同期ワーカー・通知は未実装（Phase 2、ARCHITECTURE.md のロードマップ参照）
