@@ -14,7 +14,7 @@
 
 | レイヤー | 技術 | バージョン |
 |---|---|---|
-| フロントエンド | React + TypeScript + Vite | React 18 / TypeScript 5 / Vite 5 |
+| フロントエンド | React + TypeScript + Vite | React 18 / TypeScript 5 / Vite 8 |
 | バックエンド | Python / FastAPI | Python 3.12 / FastAPI 0.115 |
 | キャッシュ | DynamoDB（ローカルは DynamoDB Local） | - |
 | シークレット管理 | Secrets Manager | - |
@@ -57,7 +57,7 @@ aws-streamfinder/
 | ツール | バージョン |
 |---|---|
 | Docker / Docker Compose | Compose v2（`docker compose` コマンド） |
-| Node.js | 20（フロントエンドを Docker 外でビルドする場合） |
+| Node.js | 20.19 以上（フロントエンドを Docker 外でビルドする場合） |
 | Python | 3.12（テストを Docker 外で実行する場合） |
 | AWS CLI | v2（AWS へデプロイする場合） |
 | TMDb の API リードアクセストークン | v4 auth（無料） |
