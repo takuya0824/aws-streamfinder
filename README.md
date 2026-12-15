@@ -2,6 +2,8 @@
 
 映画・ドラマのタイトルを検索すると、どのサブスク（Netflix / Amazon Prime Video / Disney+ / Hulu など）で観られるかが分かるアプリ。
 
+![スクリーンショット](./docs/images/screenshot.png)
+
 ## 主な機能
 
 - 映画・ドラマをタイトルで検索（上位 8 件をポスター・公開年つきで表示）
@@ -47,7 +49,7 @@ aws-streamfinder/
 │   └── branch-policy.yml  # PR の向きとブランチ名の検査
 ├── docker-compose.yml     # ローカル開発環境
 ├── .env.example           # 環境変数サンプル
-└── docs/images/           # README の画像（アーキテクチャ構成図）
+└── docs/images/           # README の画像（スクリーンショット・アーキテクチャ構成図）
 ```
 
 ## 必要な環境
@@ -223,6 +225,12 @@ aws elbv2 describe-target-health --region ap-northeast-1 \
 - `frontend/` 配下の変更 → ビルドし、S3 へ sync → CloudFront のキャッシュ削除
 - `main`・`develop` への PR では、テスト（`backend/`）とビルド（`frontend/`）だけを実行する（デプロイしない）
 - 変数 `AWS_ROLE_ARN` がないとき、またはデプロイ先（ECS サービス・s3 スタック）がないときは、デプロイをスキップする（AWS のスタックを削除しているあいだも、ワークフローは失敗しない）
+
+## データの出典
+
+作品の情報は [TMDB](https://www.themoviedb.org/) の API から、配信サービスの情報は TMDB を通じて [JustWatch](https://www.justwatch.com/) から取得している。
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## ライセンス
 

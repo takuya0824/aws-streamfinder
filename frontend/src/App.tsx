@@ -40,6 +40,14 @@ export default function App() {
           <ResultCard key={`${item.media_type}-${item.id}`} item={item} />
         ))}
       </div>
+
+      <footer className="attribution">
+        <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+        <p>
+          作品の情報は <a href="https://www.themoviedb.org/">TMDB</a>、配信サービスの情報は{' '}
+          <a href="https://www.justwatch.com/">JustWatch</a> による
+        </p>
+      </footer>
     </div>
   )
 }
