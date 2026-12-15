@@ -43,7 +43,7 @@ jobs:
           name: frontend-dist
           path: frontend/dist
 
-  # デプロイ先（OIDC のロールと s3 スタック）があるかを確かめ、S3 バケットと CloudFront の ID を取り出す。
+  # デプロイ先（OIDC のロールと s3 スタック）があるかを確かめる。
   # AWS のスタックを削除しているあいだは、デプロイを失敗させずにスキップする。
   check-deploy-target:
     needs: build
@@ -52,14 +52,25 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       id-token: write
+    # リポジトリは公開していて、ログは誰でも読める。アカウント ID は変数 AWS_ROLE_ARN やバケット名に含まれ、
+    # 変数はログで伏せられない。ID を Secret にも登録して参照すると、ログのどこに出ても *** に置き換わる（値は使わない）
+    env:
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+    # バケット名はアカウント ID を含むので、ジョブの出力にしない（Secret を含む出力は GitHub が捨てる）
     outputs:
       exists: ${{ steps.check.outputs.exists || 'false' }}
-      bucket: ${{ steps.check.outputs.bucket }}
-      distribution-id: ${{ steps.check.outputs.distribution-id }}
     steps:
       - name: Skip when the deploy role is not set
         if: vars.AWS_ROLE_ARN == ''
         run: echo "::notice::リポジトリの変数 AWS_ROLE_ARN がないため、デプロイをスキップする"
+
+      - name: Secret の AWS_ACCOUNT_ID が登録されているか確かめる
+        if: vars.AWS_ROLE_ARN != ''
+        run: |
+          if [ -z "$AWS_ACCOUNT_ID" ]; then
+            echo "::error::Secret の AWS_ACCOUNT_ID が未登録です。ログにアカウント ID が出るので、登録してから実行してください（README の「GitHub Actions の変数と Secret の設定」）"
+            exit 1
+          fi
 
       - if: vars.AWS_ROLE_ARN != ''
         uses: aws-actions/configure-aws-credentials@v6
@@ -71,9 +82,7 @@ jobs:
         if: vars.AWS_ROLE_ARN != ''
         run: |
           # 認証エラーなど、スタックがない以外のエラーはスキップせずに失敗させる
-          if ! outputs=$(aws cloudformation describe-stacks --stack-name "$S3_STACK" \
-                --query 'Stacks[0].Outputs[?OutputKey==`BucketName` || OutputKey==`DistributionId`].[OutputKey,OutputValue]' \
-                --output text 2>err.txt); then
+          if ! aws cloudformation describe-stacks --stack-name "$S3_STACK" > /dev/null 2>err.txt; then
             if grep -q "does not exist" err.txt; then
               echo "::notice::スタック $S3_STACK がないため、デプロイをスキップする"
               echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -84,8 +93,6 @@ jobs:
           fi
 
           echo "exists=true" >> "$GITHUB_OUTPUT"
-          echo "bucket=$(echo "$outputs" | awk '$1=="BucketName"{print $2}')" >> "$GITHUB_OUTPUT"
-          echo "distribution-id=$(echo "$outputs" | awk '$1=="DistributionId"{print $2}')" >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: check-deploy-target
@@ -94,8 +101,7 @@ jobs:
     permissions:
       id-token: write
     env:
-      BUCKET: ${{ needs.check-deploy-target.outputs.bucket }}
-      DISTRIBUTION_ID: ${{ needs.check-deploy-target.outputs.distribution-id }}
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }} # ログでアカウント ID を伏せるために参照する（値は使わない）
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -109,5 +115,12 @@ jobs:
 
       - name: Upload to S3 and invalidate CloudFront cache
         run: |
+          # s3 スタックの出力から、S3 バケットと CloudFront の ID を取り出す
+          outputs=$(aws cloudformation describe-stacks --stack-name "$S3_STACK" \
+            --query 'Stacks[0].Outputs[?OutputKey==`BucketName` || OutputKey==`DistributionId`].[OutputKey,OutputValue]' \
+            --output text)
+          BUCKET=$(echo "$outputs" | awk '$1=="BucketName"{print $2}')
+          DISTRIBUTION_ID=$(echo "$outputs" | awk '$1=="DistributionId"{print $2}')
+
           aws s3 sync dist "s3://$BUCKET" --delete
           aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*"
