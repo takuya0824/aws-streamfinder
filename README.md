@@ -185,17 +185,21 @@ aws cloudfront create-invalidation --distribution-id <distribution-id> --paths "
 
 `<s3-bucket>` / `<distribution-id>` は `infra/s3.yml` のスタックの出力（`BucketName` / `DistributionId`）から取得できる。
 
-### 5. GitHub Actions の変数の設定
+### 5. GitHub Actions の変数と Secret の設定
 
-GitHub Actions は OIDC で IAM ロールを引き受けて AWS にデプロイするので、アクセスキー（Secrets）は使わない。リポジトリの **Settings → Secrets and variables → Actions → Variables** に、ロールの ARN を登録する。
+GitHub Actions は OIDC で IAM ロールを引き受けて AWS にデプロイするので、アクセスキーは使わない。リポジトリの **Settings → Secrets and variables → Actions** に、ロールの ARN（Variables）とアカウント ID（Secrets）を登録する。
 
-| 変数名 | 説明 |
-|---|---|
-| `AWS_ROLE_ARN` | `infra/github-oidc.yml` のスタックの出力 `DeployRoleArn`（`arn:aws:iam::<account-id>:role/aws-streamfinder-github-actions`） |
+| 名前 | 種類 | 説明 |
+|---|---|---|
+| `AWS_ROLE_ARN` | Variable | `infra/github-oidc.yml` のスタックの出力 `DeployRoleArn`（`arn:aws:iam::<account-id>:role/aws-streamfinder-github-actions`）。未登録だとデプロイはスキップされる |
+| `AWS_ACCOUNT_ID` | Secret | AWS のアカウント ID。ワークフローでは値を使わず、ログで伏せるためだけに参照する |
+
+リポジトリは公開していて、Actions のログは誰でも読める。アカウント ID はロールの ARN・ECR の URL・S3 のバケット名に含まれ、変数の値はログで伏せられない。Secret に登録した値は、ログのどこに出ても（文字列の一部でも）`***` に置き換わる。`AWS_ROLE_ARN` だけを登録して `AWS_ACCOUNT_ID` を登録しないと、デプロイは最初に止まる。
 
 ```bash
 gh variable set AWS_ROLE_ARN --body "$(aws cloudformation describe-stacks --stack-name aws-streamfinder-github-oidc \
   --region ap-northeast-1 --query "Stacks[0].Outputs[?OutputKey=='DeployRoleArn'].OutputValue" --output text)"
+aws sts get-caller-identity --query Account --output text | gh secret set AWS_ACCOUNT_ID
 ```
 
 ロールを引き受けられるのは、このリポジトリの `main` ブランチで動くワークフローだけ。

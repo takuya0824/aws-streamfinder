@@ -44,12 +44,24 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       id-token: write
+    # リポジトリは公開していて、ログは誰でも読める。アカウント ID は変数 AWS_ROLE_ARN や ECR の URL に含まれ、
+    # 変数はログで伏せられない。ID を Secret にも登録して参照すると、ログのどこに出ても *** に置き換わる（値は使わない）
+    env:
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
     outputs:
       exists: ${{ steps.check.outputs.exists || 'false' }}
     steps:
       - name: Skip when the deploy role is not set
         if: vars.AWS_ROLE_ARN == ''
         run: echo "::notice::リポジトリの変数 AWS_ROLE_ARN がないため、デプロイをスキップする"
+
+      - name: Secret の AWS_ACCOUNT_ID が登録されているか確かめる
+        if: vars.AWS_ROLE_ARN != ''
+        run: |
+          if [ -z "$AWS_ACCOUNT_ID" ]; then
+            echo "::error::Secret の AWS_ACCOUNT_ID が未登録です。ログにアカウント ID が出るので、登録してから実行してください（README の「GitHub Actions の変数と Secret の設定」）"
+            exit 1
+          fi
 
       - if: vars.AWS_ROLE_ARN != ''
         uses: aws-actions/configure-aws-credentials@v6
@@ -86,6 +98,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }} # ログでアカウント ID を伏せるために参照する（値は使わない）
     steps:
       - uses: actions/checkout@v7
 
