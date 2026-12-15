@@ -191,13 +191,13 @@ GitHub Actions は OIDC で IAM ロールを引き受けて AWS にデプロイ�
 
 | 名前 | 種類 | 説明 |
 |---|---|---|
-| `AWS_ROLE_ARN` | Variable | `infra/github-oidc.yml` のスタックの出力 `DeployRoleArn`（`arn:aws:iam::<account-id>:role/aws-streamfinder-github-actions`）。未登録だとデプロイはスキップされる |
+| `AWS_DEPLOY_ROLE_ARN` | Variable | `infra/github-oidc.yml` のスタックの出力 `DeployRoleArn`（`arn:aws:iam::<account-id>:role/aws-streamfinder-github-actions`）。未登録だとデプロイはスキップされる |
 | `AWS_ACCOUNT_ID` | Secret | AWS のアカウント ID。ワークフローでは値を使わず、ログで伏せるためだけに参照する |
 
-リポジトリは公開していて、Actions のログは誰でも読める。アカウント ID はロールの ARN・ECR の URL・S3 のバケット名に含まれ、変数の値はログで伏せられない。Secret に登録した値は、ログのどこに出ても（文字列の一部でも）`***` に置き換わる。`AWS_ROLE_ARN` だけを登録して `AWS_ACCOUNT_ID` を登録しないと、デプロイは最初に止まる。
+リポジトリは公開していて、Actions のログは誰でも読める。アカウント ID はロールの ARN・ECR の URL・S3 のバケット名に含まれ、変数の値はログで伏せられない。Secret に登録した値は、ログのどこに出ても（文字列の一部でも）`***` に置き換わる。`AWS_DEPLOY_ROLE_ARN` だけを登録して `AWS_ACCOUNT_ID` を登録しないと、デプロイは最初に止まる。
 
 ```bash
-gh variable set AWS_ROLE_ARN --body "$(aws cloudformation describe-stacks --stack-name aws-streamfinder-github-oidc \
+gh variable set AWS_DEPLOY_ROLE_ARN --body "$(aws cloudformation describe-stacks --stack-name aws-streamfinder-github-oidc \
   --region ap-northeast-1 --query "Stacks[0].Outputs[?OutputKey=='DeployRoleArn'].OutputValue" --output text)"
 aws sts get-caller-identity --query Account --output text | gh secret set AWS_ACCOUNT_ID
 ```
@@ -227,8 +227,9 @@ aws elbv2 describe-target-health --region ap-northeast-1 \
 - `main` ブランチへの push で自動デプロイ（手動実行も可。`main` 以外で手動実行したときはテスト・ビルドだけ）
 - `backend/` 配下の変更 → `pytest` を実行し、通過したときだけイメージをビルドして ECR へ push → ECS をローリングアップデート（新しいタスクがヘルスチェックを通ってから古いタスクを止めるので無停止）
 - `frontend/` 配下の変更 → ビルドし、S3 へ sync → CloudFront のキャッシュ削除
-- `main`・`develop` への PR では、テスト（`backend/`）とビルド（`frontend/`）だけを実行する（デプロイしない）
-- 変数 `AWS_ROLE_ARN` がないとき、またはデプロイ先（ECS サービス・s3 スタック）がないときは、デプロイをスキップする（AWS のスタックを削除しているあいだも、ワークフローは失敗しない）
+- `develop` 向けの PR と `hotfix/*` → `main` の PR では、変更した側のテスト（`backend/`）とビルド（`frontend/`）だけを実行する（デプロイしない）。リリース PR（`develop` → `main`）では実行しない（`develop` への PR で確認済み）
+- テストとビルドは必須チェックにしておらず、成功を確かめてからマージする
+- 変数 `AWS_DEPLOY_ROLE_ARN` がないときは、デプロイをスキップする。AWS のスタックを削除するときは、この変数も削除する（変数を残したままだと、デプロイ先がなくて失敗する）
 
 ## データの出典
 
