@@ -38,7 +38,7 @@ jobs:
       - run: pytest tests/ -v
         working-directory: ./backend
 
-  build-and-deploy:
+  deploy:
     needs: test
     # PR（ref が refs/pull/...）と main 以外での手動実行ではデプロイしない。変数 AWS_DEPLOY_ROLE_ARN がないときはスキップする
     if: github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ROLE_ARN != ''
