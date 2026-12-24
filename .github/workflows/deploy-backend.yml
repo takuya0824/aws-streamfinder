@@ -26,9 +26,9 @@ jobs:
     if: github.head_ref != 'develop'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -58,27 +58,29 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: aws-actions/configure-aws-credentials@v6
+      # イメージのビルドは AWS にログインする前に済ませる（ビルドの中で動くものから、AWS の認証情報を読めないようにするため）。
+      # ECR の URL はログインしないと分からないので、ここでは手元の名前を付けておき、push の前に付け直す
+      - name: Build image
+        run: docker build --platform linux/amd64 --provenance=false -t "$ECR_REPOSITORY:build" ./backend
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
       - id: ecr-login
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
 
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/build-push-action@v7
-        with:
-          context: ./backend
-          platforms: linux/amd64
-          push: true
-          provenance: false
-          tags: |
-            ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
-            ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+      - name: Push image to ECR
+        env:
+          REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+        run: |
+          for tag in latest "$GITHUB_SHA"; do
+            docker tag "$ECR_REPOSITORY:build" "$REGISTRY/$ECR_REPOSITORY:$tag"
+            docker push "$REGISTRY/$ECR_REPOSITORY:$tag"
+          done
 
       - name: Roll out new image on ECS (zero-downtime rolling update)
         run: |
